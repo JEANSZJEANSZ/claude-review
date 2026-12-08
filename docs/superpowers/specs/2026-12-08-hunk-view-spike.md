@@ -1,3 +1,14 @@
+# Decision (user, 2026-12-08): 4b — inline diff editor
+
+User-verified in Cursor: with `diffEditor.codeLens: true` the Accept/Reject CodeLens render in the inline diff editor and clicks work. Without that setting they do not render (only VS Code's native revert arrow shows).
+
+Required changes for Task 12, from user feedback:
+- Lens label `$(check) Accept   $(close) Reject` placed on the first unchanged line BELOW each hunk (above the hunk only when it ends at EOF); no `+N -M` count lens.
+- Extension enables `diffEditor.codeLens` and inline mode only while review diff tabs are open; restores the user's previous values when the last one closes.
+- When a file becomes resolved (no hunks left) its review tab closes and the normal editor opens; the baseline side must never silently render empty.
+- 4a deletion ghost text must not appear in 4b.
+- Extras: hover with clickable Accept/Reject command links; editor-title Accept File / Reject File / Prev / Next; keybindings.
+
 # Spike: inline hunk view — 4a (decorations) vs 4b (inline diff editor)
 
 **User choice:** _pending — write 4a or 4b here after trying both._
