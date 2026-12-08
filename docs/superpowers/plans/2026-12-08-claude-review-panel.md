@@ -663,6 +663,7 @@ test('hunk commands are no-ops with a warning while running', async () => {});
 - Consumes: `ReviewStore.running`, `onDidChange`.
 - Produces:
   - Sets context keys `claudeReview.running`, `claudeReview.hasPending`, `claudeReview.fileHasHunks` on every store change and on `window.onDidChangeActiveTextEditor`.
+  - **Superseded (2026-12-08):** the notification and `autoOpenOnStop` below are replaced by the review overview tab — see `docs/superpowers/plans/2026-12-08-review-overview-tab.md`. Skip these two bullets.
   - On the transition `running: true → false` with `files.length > 0`: info notification `Claude changed {n} files.` with buttons `Review` (reveal the view + open the first file with `HunkView.show`) and `Accept All`.
   - Setting `claudeReview.autoOpenOnStop` (boolean, default `false`): when true, skip the notification and open the review directly.
   - While running, open hunk views refresh live (debounced 150 ms) so the user can watch edits arrive.
