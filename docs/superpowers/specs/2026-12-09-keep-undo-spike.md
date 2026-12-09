@@ -1,3 +1,10 @@
+# Decision (user, 2026-12-09): (a)
+
+Inlay chips + editor title buttons + `Claude i/N` status item; CodeLens removed from the default.
+Fallback (controller ruling): when `editor.inlayHints.enabled` is `off` or `offUnlessPressed` for the
+file, or `claudeReview.controls` = `"codelens"`, show the old CodeLens instead, so there is always a
+clickable control. "All" title buttons read `Undo All` / `Keep All`.
+
 # Keep / Undo controls spike (Task 15c, Step 1)
 
 Branch `spike/keep-undo`, commit 1852083 (throwaway, not merged). Files: `src/ui/inlayChips.ts`, `src/extension.ts`, `package.json`, `test/integration/chips.test.ts`.
