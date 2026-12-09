@@ -785,6 +785,49 @@ picks the next hunk by `curStart`, which is wrong after a Reject (lines below sh
 
 Routing: Sonnet implements, Opus reviews.
 
+### Task 15c: Cursor-style Keep / Undo controls (spike first, user gate)
+
+Added 2026-12-09 at the user's request. Target look (Cursor): small `Undo Ctrl+N` / `Keep Ctrl+Shift+Y`
+pills at the end of each change, and a floating bar `⌃ 1/3 ⌄  Undo All  Keep All` at the bottom of the
+editor. Today's CodeLens shows plain text links.
+
+**What the extension API allows (research 2026-12-09):**
+- No API puts custom HTML inside or over the code editor: no floating bar, no per-button colors.
+  Decorations can be styled but receive no clicks. Patching Cursor's workbench JS would do it, but it is
+  out of bounds (breaks on update, "installation corrupt" warning).
+- **Inlay hints** (stable API) render as small chips inside the line, and each `InlayHintLabelPart`
+  with a `command` is clickable. Two parts give two chips: `Undo ⌃⌥N` and `Keep ⌃⌥Y`. Colors come from the
+  theme (`editorInlayHint.*`), the same for both chips.
+- **Editor title toolbar** (`editor/title` menu, `navigation` group): real icon buttons at the top
+  right of the review tab: previous, next, `Undo All`, `Keep All`, with tooltips. Shown only while the
+  file has pending changes (`claudeReview.fileHasHunks`).
+- **Status bar item**: `Claude 1/3` (current change / total) with previous/next on click.
+
+**Step 1: Spike (throwaway branch `spike/keep-undo`, about 1 h):**
+- Provide `InlayHintsProvider` for `file` URIs of pending files. One hint per hunk at the end of the
+  hunk's last line (deleted-only hunk: the line after), `paddingLeft: true`, label parts `Undo ⌃⌥N` →
+  `claudeReview.rejectHunk(ref, id)` and `Keep ⌃⌥Y` → `claudeReview.acceptHunk(ref, id)`.
+- Add the 4 `editor/title` buttons and the `1/3` status item.
+- Check, in **both VS Code and Cursor**, inside the 4b inline diff editor:
+  1. hints render on the modified side;
+  2. a single click runs the command (no Ctrl needed);
+  3. they still render with `editor.inlayHints.enabled` = `on`, and what happens with `offUnlessPressed`;
+  4. title buttons show on the diff tab.
+- Screenshot each, write `docs/superpowers/specs/2026-12-09-keep-undo-spike.md`, and **stop for the
+  user to pick:** (a) inlay chips + title buttons and CodeLens removed, (b) both chips and CodeLens,
+  or (c) keep CodeLens.
+
+**Step 2 (after the user picks): build**
+- Setting `claudeReview.controls`: `"chips"` (default if picked) | `"codelens"`.
+- Hints refresh on every store change (`onDidChangeInlayHints`), with no flicker while typing.
+- Hunk labels use the real keybindings, read from the contributed defaults.
+- Tests (integration): a provider returns one hint per hunk with the right commands and positions; no
+  hints for non-pending files or while running; title-bar commands act on the active review; the counter
+  updates after accept/reject (works with Task 15b's auto-advance).
+- Commit `feat(ui): Cursor-style keep/undo chips and review toolbar`.
+
+Routing: spike Sonnet; build Sonnet implements, Opus reviews.
+
 **🔍 M7 checkpoint (user review).**
 
 ---
