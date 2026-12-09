@@ -740,6 +740,51 @@ Each row is one named test. Write all of them first, run, then fix only what fai
 - [ ] **Step 5: Manual check:** ask Claude "use sed to rename foo to bar in all .ts files". All changed files appear in review.
 - [ ] **Step 6: Commit** `feat(hook): track Bash-made changes via shadow snapshot`
 
+### Task 15b: Jump to the next change after Accept/Reject (Cursor-style)
+
+Added 2026-12-09 at the user's request (M6 checkpoint feedback). Runs before Task 15.
+
+**Intent:** after the user accepts or rejects one change, the review moves on to the next change right
+away, with no extra key press, like Cursor. Today `HunkView.advance` (`src/ui/hunkView.ts`) only moves
+the cursor inside the same file, does nothing after the file's last change (the tab then closes), and
+picks the next hunk by `curStart`, which is wrong after a Reject (lines below shift).
+
+**Files:**
+- Modify: `src/ui/hunkView.ts` (`advance`, maybe `step`), `src/ui/commands.ts` (hunk and file commands)
+- Test: `test/integration/hunks.test.ts` (new tests; reuse the existing `focusDoc` / `waitFor` helpers)
+
+**Behavior:**
+- Applies to every way of resolving a change: CodeLens, hover link, keyboard shortcuts, and the
+  per-file buttons (`acceptFile` / `rejectFile`) whether used from the tree, the overview tab or the editor.
+- After resolving a hunk:
+  1. Next remaining hunk **below** it in the same file → cursor on its first line, revealed centered,
+     editor focused.
+  2. None below → the first hunk of the **next pending file** (same order as `nextHunk`), opened in the
+     same editor group as the closed/current review tab (not a new group).
+  3. No other pending file but hunks remain **above** in this file → wrap to the first remaining hunk.
+  4. Nothing pending anywhere → focus (or open) the overview tab, which shows "All changes reviewed."
+- After resolving a whole file: the same as 2–4.
+- Pick the next hunk by **order**, not by line: the index the resolved hunk had among the file's hunks,
+  read from the refreshed hunk list (Reject shifts `curStart`; Accept does not).
+- Binary or deleted files in the order: open their review as `nextHunk` does today; never skip them silently.
+- No focus steal while the user is typing in another editor: advance only when the resolving command came
+  from the review editor, the overview tab, or the tree.
+- Must feel instant: no extra refresh beyond the one the store op already does; no modal, no toast.
+
+- [ ] **Step 1: Write failing integration tests:**
+  - accept middle hunk of 3 → cursor on the (old) third hunk;
+  - reject middle hunk of 3 (reject changes the line count) → cursor on the (old) third hunk, not skipped;
+  - accept the last hunk of `a.txt` with `b.txt` pending → `b.txt` review opens on its first hunk, in the same group;
+  - accept the last hunk with hunks above and no other file → wraps to the first remaining hunk;
+  - accept the last change anywhere → the overview tab is active and shows "All changes reviewed.";
+  - `acceptFile` from the overview tab → next pending file opens.
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS (`npm test`, `npm run test:int`).
+- [ ] **Step 5: Manual check:** Claude edits 2 files with 3 changes each; press Accept repeatedly; every
+  press lands on the next change, then the next file, then "All changes reviewed."
+- [ ] **Step 6: Commit** `feat(ui): jump to the next change after accept/reject`
+
+Routing: Sonnet implements, Opus reviews.
+
 **🔍 M7 checkpoint (user review).**
 
 ---
