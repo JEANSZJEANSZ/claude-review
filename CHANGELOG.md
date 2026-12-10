@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Review tab: after Keep or Undo, old Undo / Keep buttons no longer stay behind on the page. Clicking one gave
+  "The file changed since this view was computed".
+
 ## 0.2.2
 
 - Review tab: the Undo / Keep buttons under each change can be clicked again (the editor covered them).

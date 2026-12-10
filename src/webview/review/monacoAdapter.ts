@@ -51,6 +51,8 @@ const languages = new Set<string>();
 /** Pill rows sit after Monaco's own removed-line blocks on the same line (those use the default 10000). */
 const PILL_ORDINAL = 20000;
 let actionSeq = 0;
+/** Overlay widget ids for pill rows: fixed per row, so the row can always be removed again. */
+let pillSeq = 0;
 
 /** Start Monaco: its worker, the theme and the grammars, colored by shiki's JavaScript regex engine. */
 export async function initMonaco(opts: { theme: object; langs: unknown[]; worker: string }): Promise<void> {
@@ -110,7 +112,7 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
    * layer over view zones, so nothing inside one can be clicked). `node` is the pill row, an overlay widget kept
    * on top of its spacer, where clicks and hover work.
    */
-  let zones: { id: string; hunk: PageHunk; node: HTMLElement; spacer: HTMLElement; widget: monaco.editor.IOverlayWidget }[] = [];
+  let zones: { id: string; hunk: PageHunk; node: HTMLElement; spacer: HTMLElement; widget: monaco.editor.IOverlayWidget; at: { top: number; left: number } }[] = [];
   /** Put each pill row over its spacer; hide it when its spacer is not drawn (inside a hidden region). */
   const placePills = (): void => {
     const dom = ed.getDomNode();
@@ -121,10 +123,14 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
       const shown = z.spacer.isConnected && z.spacer.style.display !== 'none' && r.height > 0;
       z.node.style.display = shown ? '' : 'none';
       if (!shown) continue;
-      z.node.style.top = `${r.top - box.top}px`;
-      z.node.style.left = `${r.left - box.left}px`;
+      const top = r.top - box.top;
+      const left = r.left - box.left;
       z.node.style.width = `${r.width}px`;
       z.node.style.height = `${r.height}px`;
+      if (top !== z.at.top || left !== z.at.left) {
+        z.at = { top, left };
+        ed.layoutOverlayWidget(z.widget);
+      }
     }
   };
   subs.push(ed.onDidScrollChange(placePills), ed.onDidLayoutChange(placePills), ed.onDidContentSizeChange(placePills), diff.onDidUpdateDiff(placePills));
@@ -163,19 +169,20 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
       for (const z of zones) ed.removeOverlayWidget(z.widget);
       ed.changeViewZones((acc) => {
         for (const z of zones) acc.removeZone(z.id);
-        zones = hunks.map((hunk, i) => {
+        zones = hunks.map((hunk) => {
           const spacer = document.createElement('div');
           const node = document.createElement('div');
           node.className = 'cr-zone';
           node.dataset.hunk = hunk.id;
-          node.style.position = 'absolute';
           node.style.display = 'none';
           node.appendChild(render(hunk));
+          const wid = `claudeReview.pills.${++pillSeq}`;
+          const at = { top: -1, left: -1 };
           const widget: monaco.editor.IOverlayWidget = {
-            getId: () => `claudeReview.pills.${actionSeq}.${i}`,
+            getId: () => wid,
             getDomNode: () => node,
-            // Placed by placePills, not by Monaco.
-            getPosition: () => null,
+            // placePills measures where the spacer is and asks Monaco to lay the row out there.
+            getPosition: () => ({ preference: { top: Math.max(0, zone.at.top), left: Math.max(0, zone.at.left) } }),
           };
           const id = acc.addZone({
             afterLineNumber: afterLine(hunk),
@@ -184,10 +191,10 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
             ordinal: PILL_ORDINAL,
             onDomNodeTop: () => queueMicrotask(placePills),
           });
-          return { id, hunk, node, spacer, widget };
+          const zone = { id, hunk, node, spacer, widget, at };
+          return zone;
         });
       });
-      actionSeq++;
       for (const z of zones) ed.addOverlayWidget(z.widget);
       requestAnimationFrame(placePills);
     },

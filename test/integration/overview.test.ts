@@ -282,18 +282,23 @@ suite('review overview tab', () => {
   });
 
   test('keeping a change removes its pill row (no leftover rows to click)', async () => {
+    // Two files: the other file's editor mounts after this one, as on a real page with many files.
     const rel = '0two.txt';
+    const other = '1other.txt';
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}\n`);
     fs.writeFileSync(path.join(wsDir(), rel), lines.join(''));
+    fs.writeFileSync(path.join(wsDir(), other), 'x\ny\n');
     try {
-      await claudeTurn([rel], (ws) => {
+      await claudeTurn([rel, other], (ws) => {
         const cur = [...lines];
         cur[2] = 'line 3 edited\n';
         cur[25] = 'line 26 edited\n';
         fs.writeFileSync(path.join(ws, rel), cur.join(''));
+        fs.writeFileSync(path.join(ws, other), 'x\nY\n');
       });
       await waitFor(() => overviewTabs().length === 1);
       await waitFor(() => probed(rel)?.editor === true && probed(rel)!.pills.length === 2 && probed(rel)!.readOnly === false, 15000);
+      await waitFor(() => probed(other)?.editor === true, 15000);
       assert.strictEqual(probed(rel)!.pillRows, 2);
       api0.overview.post({ type: 'drive', folderKey: folderKey(), relPath: rel, action: 'key', command: 'keep' });
       await waitFor(async () => (await storeFile(rel))?.hunks.length === 1);
@@ -302,7 +307,7 @@ suite('review overview tab', () => {
       assert.strictEqual(probed(rel)!.pillRows, 1, 'the kept change left no pill row behind');
       assert.deepStrictEqual(probed(rel)!.pills, (await storeFile(rel))!.hunks.map((h: any) => h.id));
     } finally {
-      await removeFiles([rel]);
+      await removeFiles([rel, other]);
     }
   });
 
