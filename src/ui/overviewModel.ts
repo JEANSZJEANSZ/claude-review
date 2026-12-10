@@ -1,6 +1,7 @@
+import { splitLinesKeepEnds } from '../core/text';
 import { plural } from '../shared/plural';
-import type { PendingFile } from '../shared/types';
-import { buildDiffRows, deletedFileRows, type DiffRow } from './diffRows';
+import type { Hunk, PendingFile } from '../shared/types';
+import type { PageFile } from '../webview/review/protocol';
 
 export interface OverviewRow {
   folderKey: string;
@@ -10,10 +11,6 @@ export interface OverviewRow {
   added: number;
   removed: number;
   isBinary: boolean;
-  /** Displayed diff (empty for binary files or when the baseline text is unavailable). */
-  diff: DiffRow[];
-  /** Syntax-highlighted HTML per line (0-based) of the baseline and current text, when available. */
-  hl?: { base?: string[]; cur?: string[] };
 }
 
 export interface OverviewModel {
@@ -39,14 +36,10 @@ export function buildOverviewModel(
 ): OverviewModel {
   const byFolder = new Map<string, { folderName: string; rows: OverviewRow[] }>();
   let changeCount = 0;
-  for (const { folderKey, folderName, file, baseText } of files) {
+  for (const { folderKey, folderName, file } of files) {
     changeCount += file.hunks.length;
     let group = byFolder.get(folderKey);
     if (!group) byFolder.set(folderKey, (group = { folderName, rows: [] }));
-    let diff: DiffRow[] = [];
-    if (!file.isBinary && baseText !== undefined) {
-      diff = file.status === 'deleted' && file.hunks.length === 0 ? deletedFileRows(baseText) : buildDiffRows(baseText, file.hunks);
-    }
     group.rows.push({
       folderKey,
       folderName,
@@ -55,7 +48,6 @@ export function buildOverviewModel(
       added: file.hunks.reduce((n, h) => n + h.curLines.length, 0),
       removed: file.hunks.reduce((n, h) => n + h.baseLines.length, 0),
       isBinary: file.isBinary,
-      diff,
     });
   }
   const groups = [...byFolder.values()];
@@ -86,23 +78,14 @@ header.top h1 { font-size: 1.05em; font-weight: 600; margin: 0; flex: 1; }
 .counts { opacity: .85; font-variant-numeric: tabular-nums; }
 .plus { color: var(--vscode-gitDecoration-addedResourceForeground); }
 .minus { color: var(--vscode-gitDecoration-deletedResourceForeground); }
-.code { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); line-height: 1.5; }
-.line { display: grid; grid-template-columns: 3.2em 3.2em 1.4em 1fr; white-space: pre; }
-.line .no { text-align: right; padding-right: 8px; color: var(--vscode-editorLineNumber-foreground); user-select: none; }
-.line .sign { user-select: none; opacity: .7; }
-.line .txt { overflow: hidden; padding-right: 12px; }
-.line.del { background: var(--vscode-diffEditor-removedLineBackground, rgba(255,0,0,.15)); }
-.line.add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(0,255,0,.12)); }
-.line.del .sign, .line.del .no { color: var(--vscode-gitDecoration-deletedResourceForeground); }
-.line.add .sign, .line.add .no { color: var(--vscode-gitDecoration-addedResourceForeground); }
-.gap, .more { padding: 2px 0 2px 7.8em; color: var(--vscode-descriptionForeground); background: var(--vscode-editorGutter-background, transparent); font-style: italic; user-select: none; }
-.more a { color: var(--vscode-textLink-foreground); cursor: pointer; font-style: normal; }
-.hunk { position: relative; scroll-margin: 96px; }
-.hunk.current::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--vscode-focusBorder); z-index: 1; }
-.end { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 12px 6px; }
+.editor { position: relative; overflow: hidden; border-radius: 0 0 6px 6px; }
+.cr-zone { position: relative; height: 100%; }
+.cr-zone.current::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--vscode-focusBorder); }
+.cr-current-margin { box-shadow: inset 3px 0 0 var(--vscode-focusBorder); }
+.end { display: flex; justify-content: flex-end; align-items: center; gap: 6px; height: 100%; padding: 0 16px; }
 button { font-family: inherit; font-size: inherit; cursor: pointer; border: 1px solid transparent; }
 button[disabled] { opacity: .45; cursor: default; }
-.pill { border-radius: var(--pill-radius); padding: 2px 9px; font-size: .92em; display: inline-flex; gap: 6px; align-items: center; }
+.pill { pointer-events: auto; font-family: var(--vscode-font-family); border-radius: var(--pill-radius); padding: 2px 9px; font-size: .92em; display: inline-flex; gap: 6px; align-items: center; }
 .pill .k { opacity: .65; font-size: .9em; }
 .pill.undo { color: var(--vscode-foreground); background: var(--vscode-editorWidget-background, #1f2933); border-color: var(--vscode-widget-border, var(--vscode-panel-border)); }
 .pill.undo:hover:not([disabled]) { background: var(--vscode-toolbar-hoverBackground); }
@@ -115,157 +98,17 @@ body.vscode-light .pill.keep:hover:not([disabled]) { background: #388e3c; }
 .note { padding: 10px 14px; color: var(--vscode-descriptionForeground); }
 .empty { padding: 48px 16px; text-align: center; opacity: .8; font-size: 1.1em; }
 .bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 9px; background: var(--vscode-editorWidget-background, #1f2933); border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+.bar[hidden] { display: none; }
 .bar .pos { min-width: 3.6em; text-align: center; font-variant-numeric: tabular-nums; }
 .bar .sep { width: 1px; align-self: stretch; background: var(--vscode-panel-border); margin: 0 4px; }
 .bar .nav { padding: 2px 7px; display: inline-flex; align-items: center; justify-content: center; }
 .bar .nav svg { width: 16px; height: 16px; display: block; pointer-events: none; }
 `;
 
-const SCRIPT = `
-const vscode = acquireVsCodeApi();
-const state = vscode.getState() || { current: 0 };
-const hunks = () => [...document.querySelectorAll('.hunk')];
-/** A change's identity across updates: file and content (hunk ids also carry line numbers, which shift). */
-function keyOf(h) {
-  const b = h && h.querySelector('[data-hunk]');
-  return b ? JSON.stringify([b.dataset.folder, b.dataset.path, b.dataset.hunk.split(':').pop()]) : '';
-}
-/**
- * Set when this page sent an action: the keys of the changes below the button that was pressed, in page order.
- * The next update makes the first of them that is still pending current and scrolls to it (top to bottom).
- */
-let after = null;
-/** Keys of the changes after el's change (or after el's file, for a file button), in page order. */
-function keysAfter(el) {
-  const scope = el.closest('.hunk') || el.closest('.file');
-  if (!scope) return [];
-  return hunks()
-    .filter((h) => !scope.contains(h) && (scope.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING))
-    .map(keyOf);
-}
-/** Scroll a change into view with its Undo / Keep buttons visible: centered if it fits, else its buttons centered. */
-function reveal(h) {
-  const room = window.innerHeight - document.getElementById('top').offsetHeight - 120;
-  const end = h.querySelector('.end');
-  if (h.offsetHeight <= room || !end) h.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  else end.scrollIntoView({ block: 'center', behavior: 'smooth' });
-}
-function step(d) { const n = hunks().length; if (n) setCurrent((state.current + d + n) % n, true); }
-function setCurrent(i, scroll) {
-  const all = hunks();
-  if (all.length === 0) { state.current = 0; state.key = ''; updatePos(); return; }
-  state.current = Math.max(0, Math.min(i, all.length - 1));
-  state.key = keyOf(all[state.current]);
-  all.forEach((h, k) => h.classList.toggle('current', k === state.current));
-  if (scroll) reveal(all[state.current]);
-  vscode.setState(state);
-  updatePos();
-}
-/** Index of the first change in after that is still on the page; the first change when none is left below. */
-function nextIndex(keys) {
-  const now = hunks().map(keyOf);
-  for (const k of keys) {
-    const i = now.indexOf(k);
-    if (i >= 0) return i;
-  }
-  return 0;
-}
-function updatePos() {
-  const pos = document.querySelector('.bar .pos');
-  const n = hunks().length;
-  if (pos) pos.textContent = n ? (state.current + 1) + '/' + n : '0/0';
-}
-/** Index of the current change: found by its key, else (it was resolved) whatever now sits at its index. */
-function currentIndex() {
-  const at = state.key ? hunks().findIndex((h) => keyOf(h) === state.key) : -1;
-  return at >= 0 ? at : state.current;
-}
-function send(el) {
-  const d = el.dataset;
-  if (d.action !== 'open') after = keysAfter(el);
-  vscode.postMessage({ type: d.action, folderKey: d.folder, relPath: d.path, hunkId: d.hunk });
-}
-function act(type) {
-  const h = hunks()[state.current];
-  const btn = h && h.querySelector('[data-action="' + type + '"]');
-  if (btn && !btn.disabled) send(btn);
-}
-document.addEventListener('click', (e) => {
-  const hunk = e.target.closest('.hunk');
-  if (hunk) setCurrent(hunks().indexOf(hunk), false);
-  const el = e.target.closest('[data-action]');
-  if (!el || el.disabled) return;
-  const a = el.dataset.action;
-  if (a === 'next') return step(1);
-  if (a === 'prev') return step(-1);
-  send(el);
-});
-document.addEventListener('keydown', (e) => {
-  const k = e.key.toLowerCase();
-  if (e.ctrlKey && e.altKey && !e.shiftKey && k === 'y') { e.preventDefault(); act('keepHunk'); }
-  else if (e.ctrlKey && e.altKey && !e.shiftKey && k === 'n') { e.preventDefault(); act('undoHunk'); }
-  else if (e.altKey && !e.ctrlKey && e.key === 'F5') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
-});
-window.addEventListener('message', (e) => {
-  const m = e.data;
-  if (!m || m.type !== 'render') return;
-  // Swap the highlight colors through the CSSOM: rule edits on the nonce'd sheet are not subject to the CSP.
-  const sheet = document.getElementById('hl').sheet;
-  while (sheet.cssRules.length) sheet.deleteRule(0);
-  for (const rule of (m.css || '').split('}')) {
-    if (rule.trim()) try { sheet.insertRule(rule + '}', sheet.cssRules.length); } catch (err) { /* skip a bad rule */ }
-  }
-  document.getElementById('top').innerHTML = m.top;
-  document.getElementById('files').innerHTML = m.files;
-  document.getElementById('bar').innerHTML = m.bar;
-  document.getElementById('bar').hidden = !m.bar;
-  measureTop();
-  // After an action from this page, go to the next pending change below it and scroll there. On Claude's or
-  // other updates, keep the same change current and never scroll.
-  if (after) setCurrent(nextIndex(after), true);
-  else setCurrent(currentIndex(), false);
-  after = null;
-  probe();
-});
-/** Tell the host what color the first highlighted token is actually painted (diagnostics and tests). */
-function probe() {
-  const s = document.querySelector('.txt span[class]');
-  vscode.postMessage({ type: 'probe', cls: s ? s.className : '', color: s ? getComputedStyle(s).color : '', rules: document.getElementById('hl').sheet.cssRules.length });
-}
-function measureTop() {
-  const top = document.getElementById('top');
-  if (top) document.documentElement.style.setProperty('--top-h', top.offsetHeight + 'px');
-}
-window.addEventListener('resize', measureTop);
-measureTop();
-setCurrent(currentIndex(), false);
-probe();
-// After a reload (the page is rebuilt from its first HTML) the host answers with the current content.
-vscode.postMessage({ type: 'ready' });
-`;
-
-function lineHtml(r: DiffRow, hl?: OverviewRow['hl']): string {
-  const code = (text: string, lines: string[] | undefined, no: number) => lines?.[no - 1] ?? esc(text);
-  switch (r.kind) {
-    case 'ctx':
-      return `<div class="line ctx"><span class="no">${r.oldNo}</span><span class="no">${r.newNo}</span><span class="sign"> </span><span class="txt">${code(r.text, hl?.cur, r.newNo)}</span></div>`;
-    case 'del':
-      return `<div class="line del"><span class="no">${r.oldNo}</span><span class="no"></span><span class="sign">−</span><span class="txt">${code(r.text, hl?.base, r.oldNo)}</span></div>`;
-    case 'add':
-      return `<div class="line add"><span class="no"></span><span class="no">${r.newNo}</span><span class="sign">+</span><span class="txt">${code(r.text, hl?.cur, r.newNo)}</span></div>`;
-    case 'gap':
-      return `<div class="gap">⋯ ${plural(r.count, 'unchanged line')}</div>`;
-    case 'more':
-      return `<div class="more">⋯ ${plural(r.count, 'more changed line')} — <a data-action="open" DATA>open in editor</a></div>`;
-    case 'end':
-      return '';
-  }
-}
-
 const pill = (cls: string, action: string, label: string, key: string, data: string, dis: string, title: string) =>
   `<button class="pill ${cls}" data-action="${action}" ${data} title="${esc(title)}"${dis}>${esc(label)}${key ? `<span class="k">${esc(key)}</span>` : ''}</button>`;
 
-function renderFile(r: OverviewRow, disabled: boolean, keys: OverviewKeys): string {
+function renderHead(r: OverviewRow, disabled: boolean): string {
   const data = `data-folder="${esc(r.folderKey)}" data-path="${esc(r.relPath)}"`;
   const dis = disabled ? ' disabled' : '';
   let counts = '';
@@ -275,48 +118,99 @@ function renderFile(r: OverviewRow, disabled: boolean, keys: OverviewKeys): stri
     if (r.removed > 0) counts += `<span class="minus">−${r.removed}</span>`;
   }
   const isDeleted = r.status === 'deleted';
-  const head =
+  return (
     `<div class="fhead"><span class="badge ${r.status}" title="${r.status}">${BADGE[r.status]}</span>` +
     `<span class="path" data-action="open" ${data} title="Open in editor: ${esc(r.relPath)}">${esc(r.relPath)}</span>` +
     `<span class="counts">${counts.trim()}</span>` +
     `<button class="ghost" data-action="open" ${data}>Open in Editor</button>` +
     `<button class="ghost" data-action="reject" ${data}${dis}>${isDeleted ? 'Restore File' : 'Undo File'}</button>` +
-    `<button class="pill keep" data-action="accept" ${data}${dis}>${isDeleted ? 'Delete File' : 'Keep File'}</button></div>`;
-  let body = '';
-  if (r.isBinary) body = '<div class="note">Binary file — use the file buttons above.</div>';
-  else if (r.diff.length === 0) body = '<div class="note">No preview available — open it in the editor.</div>';
-  else {
-    let chunk = '';
-    for (const row of r.diff) {
-      if (row.kind === 'end') {
-        const hdata = `${data} data-hunk="${esc(row.hunkId)}"`;
-        body +=
-          `<div class="hunk">${chunk}<div class="end">` +
-          pill('undo', 'undoHunk', isDeleted ? 'Restore' : 'Undo', keys.undo, hdata, dis, isDeleted ? 'Restore this file' : 'Reject this change') +
-          pill('keep', 'keepHunk', isDeleted ? 'Delete' : 'Keep', keys.keep, hdata, dis, isDeleted ? 'Accept the deletion' : 'Accept this change') +
-          '</div></div>';
-        chunk = '';
-      } else if (row.kind === 'gap') {
-        body += chunk + lineHtml(row);
-        chunk = '';
-      } else if (row.kind === 'more') {
-        chunk += lineHtml(row).replace('DATA', data);
-      } else {
-        // Context and changed lines join the next change's block (flushed at its `end`, or at the file end).
-        chunk += lineHtml(row, r.hl);
-      }
-    }
-    body += chunk;
-  }
-  return `<section class="file">${head}<div class="code">${body}</div></section>`;
+    `<button class="pill keep" data-action="accept" ${data}${dis}>${isDeleted ? 'Delete File' : 'Keep File'}</button></div>`
+  );
 }
 
-/** The parts of the page that change on every store update. */
-export function renderOverviewParts(
-  model: OverviewModel,
-  keys: OverviewKeys = NO_KEYS,
-  css = '',
-): { top: string; files: string; bar: string; css: string } {
+/** The Undo / Keep pills under one change (Restore / Delete for a deleted file), with its shortcut hints. */
+export function renderPills(
+  file: { folderKey: string; relPath: string; status: OverviewRow['status'] },
+  hunkId: string,
+  disabled: boolean,
+  keys: OverviewKeys,
+): string {
+  const isDeleted = file.status === 'deleted';
+  const data = `data-folder="${esc(file.folderKey)}" data-path="${esc(file.relPath)}" data-hunk="${esc(hunkId)}"`;
+  const dis = disabled ? ' disabled' : '';
+  return (
+    pill('undo', 'undoHunk', isDeleted ? 'Restore' : 'Undo', keys.undo, data, dis, isDeleted ? 'Restore this file' : 'Reject this change') +
+    pill('keep', 'keepHunk', isDeleted ? 'Delete' : 'Keep', keys.keep, data, dis, isDeleted ? 'Accept the deletion' : 'Accept this change')
+  );
+}
+
+/** The current text a set of hunks describes: `baseText` with every hunk's base lines replaced by its current lines. */
+export function currentFromHunks(baseText: string, hunks: readonly Hunk[]): string {
+  const base = splitLinesKeepEnds(baseText);
+  const out: string[] = [];
+  let bi = 0;
+  for (const h of [...hunks].sort((a, b) => a.baseStart - b.baseStart)) {
+    out.push(...base.slice(bi, h.baseStart), ...h.curLines);
+    bi = h.baseStart + h.baseLines.length;
+  }
+  out.push(...base.slice(bi));
+  return out.join('');
+}
+
+/**
+ * The page's files in page order (folders, then paths): base and current text, the store's hunks and the header
+ * HTML. `langOf` maps a path to its shiki language id ('' for plain text).
+ *
+ * An entry with `locked` is a file the user just typed in that the store no longer lists: it shows `text` on both
+ * sides, no changes and disabled file buttons.
+ */
+export function buildPageFiles(
+  running: boolean,
+  files: { folderKey: string; folderName: string; file: PendingFile; baseText?: string; text?: string; locked?: boolean }[],
+  langOf: (relPath: string) => string = () => '',
+): PageFile[] {
+  const model = buildOverviewModel(running, files);
+  const byKey = new Map(files.map((f) => [`${f.folderKey}\u0000${f.file.relPath}`, f] as const));
+  const showFolders = model.groups.length > 1;
+  const out: PageFile[] = [];
+  for (const g of model.groups) {
+    g.rows.forEach((r, i) => {
+      const { file, baseText, text: typed, locked } = byKey.get(`${r.folderKey}\u0000${r.relPath}`)!;
+      if (locked && typed !== undefined) {
+        out.push({
+          folderKey: r.folderKey,
+          relPath: r.relPath,
+          status: r.status,
+          kind: 'text',
+          lang: langOf(r.relPath),
+          baseText: typed,
+          text: typed,
+          hunks: [],
+          head: renderHead(r, true),
+          ...(showFolders && i === 0 ? { folder: g.folderName } : {}),
+        });
+        return;
+      }
+      const text = file.isBinary ? undefined : baseText;
+      out.push({
+        folderKey: r.folderKey,
+        relPath: r.relPath,
+        status: r.status,
+        kind: file.isBinary ? 'binary' : text === undefined ? 'unavailable' : 'text',
+        lang: text === undefined ? '' : langOf(r.relPath),
+        baseText: text ?? '',
+        text: text === undefined ? '' : currentFromHunks(text, file.hunks),
+        hunks: file.hunks.map((h) => ({ id: h.id, curStart: h.curStart, curCount: h.curLines.length, baseCount: h.baseLines.length })),
+        head: renderHead(r, running),
+        ...(showFolders && i === 0 ? { folder: g.folderName } : {}),
+      });
+    });
+  }
+  return out;
+}
+
+/** The title row and the floating bar (both change on every store update). */
+export function renderOverviewParts(model: OverviewModel, keys: OverviewKeys = NO_KEYS): { top: string; bar: string } {
   const dis = model.running ? ' disabled' : '';
   const title = model.running
     ? 'Claude editing…'
@@ -328,17 +222,6 @@ export function renderOverviewParts(
       ? `<button class="ghost" data-action="rejectAll"${dis}>Undo All</button><button class="pill keep" data-action="acceptAll"${dis}>Keep All</button>`
       : '';
   const top = `<h1>${esc(title)}</h1>${actions}`;
-  const showFolders = model.groups.length > 1;
-  const files =
-    model.fileCount === 0
-      ? '<div class="empty">All changes reviewed.</div>'
-      : model.groups
-          .map(
-            (g) =>
-              (showFolders ? `<div class="folder">${esc(g.folderName)}</div>` : '') +
-              g.rows.map((r) => renderFile(r, model.running, keys)).join(''),
-          )
-          .join('');
   const k = (s: string) => (s ? ` title="${esc(s)}"` : '');
   const bar =
     model.changeCount === 0
@@ -347,22 +230,27 @@ export function renderOverviewParts(
         `<button class="ghost nav" data-action="next" aria-label="Next change"${k(keys.next)}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button><span class="sep"></span>` +
         `<button class="ghost" data-action="rejectAll"${dis}>Undo All</button>` +
         `<button class="pill keep" data-action="acceptAll"${dis}>Keep All</button>`;
-  return { top, files, bar, css };
+  return { top, bar };
 }
 
-export function renderOverviewHtml(
-  model: OverviewModel,
-  nonce: string,
-  cspSource: string,
-  keys: OverviewKeys = NO_KEYS,
-  css = '',
-): string {
-  const { top, files, bar } = renderOverviewParts(model, keys, css);
+/**
+ * The page skeleton: the page script (dist/review.js) draws everything from the `init` / `update` messages.
+ * Monaco sets inline styles and loads its icon font from a data: URL; its worker starts from a blob.
+ */
+export function renderOverviewHtml(nonce: string, cspSource: string, assets: { script: string; css: string }): string {
+  const csp = [
+    "default-src 'none'",
+    `style-src ${cspSource} 'unsafe-inline'`,
+    `font-src ${cspSource} data:`,
+    `script-src 'nonce-${nonce}' ${cspSource}`,
+    'worker-src blob:',
+  ].join('; ');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="${csp};">
 <title>Claude Review</title>
-<style nonce="${nonce}">${STYLE}</style><style nonce="${nonce}" id="hl">${css}</style></head>
-<body><header class="top" id="top">${top}</header><main id="files">${files}</main><div class="bar" id="bar"${bar ? '' : ' hidden'}>${bar}</div>
-<script nonce="${nonce}">${SCRIPT}</script></body></html>`;
+<link rel="stylesheet" href="${esc(assets.css)}">
+<style>${STYLE}</style></head>
+<body><header class="top" id="top"></header><main id="files"></main><div class="bar" id="bar" hidden></div>
+<script nonce="${nonce}" src="${esc(assets.script)}"></script></body></html>`;
 }

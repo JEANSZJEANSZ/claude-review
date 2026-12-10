@@ -6,3 +6,6 @@
 !dist/extension.js
 !dist/hook.js
 !dist/highlight.js
+!dist/review.js
+!dist/review.css
+!dist/editWorker.js

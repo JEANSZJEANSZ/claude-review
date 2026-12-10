@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { StaleHunkError, applyAccept, applyReject } from '../core/apply';
 import { computeHunks } from '../core/diff';
-import { decodeBaseline, decodeTextBuffer, encodeText, type TextEncoding } from '../core/text';
+import { decodeBaseline, decodeTextBuffer, dominantEol, encodeText, sameIgnoringEol, withEol, type TextEncoding } from '../core/text';
 import { readState } from '../hook/state';
 import { plural } from '../shared/plural';
 import { retryTransient } from '../shared/retry';
@@ -95,7 +95,7 @@ function analyze(rec: BaselineRecord, cur: Buffer | undefined): Analysis {
   const present = cur !== undefined;
   const decoded = decodeBaseline(rec);
   const baseBytes = typeof decoded === 'string' ? Buffer.from(decoded, 'utf8') : decoded;
-  const resolved = (!rec.existed && !present) || (rec.existed && present && baseBytes.equals(cur));
+  const sameBytes = (!rec.existed && !present) || (rec.existed && present && baseBytes.equals(cur));
 
   const status: FileStatus = !rec.existed && present ? 'added' : rec.existed && !present ? 'deleted' : 'modified';
   // UTF-16 (BOM) baselines are stored as raw bytes (base64); decide "text" here, not at capture.
@@ -114,6 +114,8 @@ function analyze(rec: BaselineRecord, cur: Buffer | undefined): Analysis {
   const mismatch = !!baseDec?.encoding && !!curDec?.encoding && baseDec.encoding !== curDec.encoding;
   const isBinary = baseText === undefined || curText === undefined || mismatch;
   const enc: TextEncoding = baseDec?.encoding ?? curDec?.encoding ?? 'utf8';
+  // A file whose only difference is its line endings has nothing to review (the diff ignores them too).
+  const resolved = sameBytes || (rec.existed && present && !isBinary && sameIgnoringEol(baseText, curText));
   const hunks = isBinary || resolved ? [] : computeHunks(baseText, curText);
   return { resolved, status, baseText, curText, isBinary, enc, hunks };
 }
@@ -122,7 +124,8 @@ function analyze(rec: BaselineRecord, cur: Buffer | undefined): Analysis {
  * Turns saved baselines + current files into pending files and performs every Accept/Reject.
  *
  * - Mutating ops run one at a time (promise-chain mutex). Each op refreshes first, throws
- *   ReviewLockedError while running, and refreshes again afterwards.
+ *   ReviewLockedError while running (except writeText: the user's own typing), and refreshes
+ *   again afterwards.
  * - Hunk ops never use the cached `files`: they re-read baseline + current, recompute hunks,
  *   look up the id (missing = StaleHunkError) and apply to the very string they diffed.
  * - `refresh()` calls are serialized among themselves (separate chain, so an op calling
@@ -183,7 +186,7 @@ export class ReviewStore {
       const { rec, a } = await this.loadLive(relPath);
       const hunk = this.findHunk(a, hunkId);
       const next = applyAccept(a.baseText!, hunk);
-      if (next === a.curText) {
+      if (sameIgnoringEol(next, a.curText!)) {
         // Baseline caught up with current (incl. accepting an addition or a deletion).
         await this.deleteBaseline(relPath);
         return;
@@ -195,17 +198,33 @@ export class ReviewStore {
   rejectHunk(relPath: string, hunkId: string): Promise<void> {
     return this.mutate(async () => {
       const { rec, a, abs } = await this.loadLive(relPath);
-      const hunk = this.findHunk(a, hunkId);
+      const found = this.findHunk(a, hunkId);
+      // Restored lines take the file's current line ending when Claude changed it, so Undo never mixes CRLF and LF.
+      const eol = dominantEol(a.curText!);
+      const hunk = dominantEol(a.baseText!) === eol ? found : { ...found, baseLines: found.baseLines.map((l) => withEol(l, eol)) };
       const next = applyReject(a.curText!, hunk);
-      if (next === a.baseText && !rec.existed) {
+      if (sameIgnoringEol(next, a.baseText!) && !rec.existed) {
         // Every line of an added file rejected: reject the addition itself.
         await this.io.remove(abs);
         await this.deleteBaseline(relPath);
         return;
       }
       await this.io.write(abs, toDisk(next, a.enc));
-      if (next === a.baseText) await this.deleteBaseline(relPath);
+      if (sameIgnoringEol(next, a.baseText!)) await this.deleteBaseline(relPath);
     });
+  }
+
+  /**
+   * Writes the user's text from the Review tab, in the file's current encoding. A direct file
+   * write (no TextDocument.save, so no save participants). Allowed while Claude is running:
+   * it is the user's own typing.
+   */
+  writeText(relPath: string, text: string): Promise<void> {
+    return this.mutate(async () => {
+      const { a, abs } = await this.loadLive(relPath);
+      if (a.isBinary || a.status === 'deleted') throw new Error('not a text file');
+      await retryTransient(() => fsp.writeFile(abs, toDisk(text, a.enc)));
+    }, false);
   }
 
   acceptFile(relPath: string): Promise<void> {
@@ -226,10 +245,10 @@ export class ReviewStore {
 
   // ---- internals ----
 
-  private mutate(fn: () => Promise<void>): Promise<void> {
+  private mutate(fn: () => Promise<void>, lockWhileRunning = true): Promise<void> {
     const run = this.opChain.then(async () => {
       await this.refresh();
-      if (this._running) throw new ReviewLockedError();
+      if (lockWhileRunning && this._running) throw new ReviewLockedError();
       try {
         await fn();
       } catch (e) {

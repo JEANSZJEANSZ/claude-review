@@ -8,7 +8,7 @@ import { storageDirFor } from '../../src/shared/paths';
 import { retryTransient } from '../../src/shared/retry';
 
 async function testApi(): Promise<any> {
-  const ext = vscode.extensions.getExtension('local.claude-review')!;
+  const ext = vscode.extensions.getExtension('MarqoChocolate.claude-review')!;
   return (await ext.activate())._test;
 }
 
@@ -370,7 +370,7 @@ suite('hunk review', () => {
       await resolveHunk('accept', 'a.txt', 0);
       await waitFor(overviewActive);
       const api = await testApi();
-      await waitFor(() => !!api.overview.html()?.includes('All changes reviewed.'));
+      await waitFor(() => api.overview.probe()?.files.length === 0);
     });
 
     test('acceptFile from the overview tab -> next pending file opens', async () => {

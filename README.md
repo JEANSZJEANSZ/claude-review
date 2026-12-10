@@ -15,16 +15,24 @@ everything at once. Nothing needs git, and the review works in folders that are 
 - **Tracks Claude's file edits.** Changes made with Claude's `Write`, `Edit`, `MultiEdit` and `NotebookEdit`
   tools are recorded before they are applied. Pending changes accumulate across prompts until you review them.
 - **Review tab.** When Claude finishes a turn with pending changes, a `Claude Review` tab opens showing every
-  changed file (added, modified or deleted) as a diff: removed lines in red, added lines in green, line numbers
-  and a few lines of context, with long unchanged stretches folded. Code is syntax-colored with your active
-  color theme, the same way the editor colors it (files over 150,000 characters and lines over 1,000 characters
-  stay plain, and new code is colored once Claude stops). Every change ends with real **Undo** and
-  **Keep** buttons; each file has Open in Editor, Undo File and Keep File; a floating bar at the bottom has
-  previous / next change, the `i/N` position, Undo All and Keep All. Inside the tab, `Ctrl+Alt+Y` keeps and
-  `Ctrl+Alt+N` undoes the highlighted change, and `Alt+F5` / `Shift+Alt+F5` move between changes. After each
-  Keep or Undo the next change is highlighted. The page updates in place as you or Claude change files. To edit
-  code by hand, use Open in Editor. The tab opens once per completed turn, never while Claude is still working.
-  Turn this off with the `claudeReview.openOverviewOnStop` setting. It opens as a tab in the current editor group.
+  changed file (added, modified or deleted) as an inline diff: removed lines in red, added lines in green, line
+  numbers, with long unchanged stretches folded. Code is syntax-colored with your active color theme, the same way
+  the editor colors it, whatever the file's size. Every change ends with real **Undo** and **Keep** buttons; each
+  file has Open in Editor, Undo File and Keep File; a floating bar at the bottom has previous / next change, the
+  `i/N` position, Undo All and Keep All. Inside the tab, `Ctrl+Alt+Y` keeps and `Ctrl+Alt+N` undoes the
+  highlighted change, and `Alt+F5` / `Shift+Alt+F5` move between changes. After each Keep or Undo the next change
+  is highlighted. The page updates in place as you or Claude change files. The tab opens once per completed turn,
+  never while Claude is still working. Turn this off with the `claudeReview.openOverviewOnStop` setting. It opens
+  as a tab in the current editor group.
+- **Edit right in the review tab.** Each file in the tab is an editor you can type in (deleted files are
+  read-only, and every file is read-only while Claude runs). Whatever you type joins the pending diff: it shows in
+  green with its own Undo / Keep buttons, and Undo File and Undo All revert it too.
+  - What you type is written to the file after a short pause, without save hooks, so code never reformats under
+    the cursor.
+  - `Ctrl+S` (`Cmd+S` on macOS) in the tab runs the formatter when `editor.formatOnSave` is on, then saves. It formats the whole
+    file (`editor.formatOnSaveMode` `"modifications"` is not honored), and `editor.codeActionsOnSave` runs only
+    when formatting changed something.
+  - A file with mixed line endings is converted to one line ending on the first keystroke in the tab.
 - **Next to the Claude chat.** While changes are pending, a `Claude Review` view appears in Claude Code's own
   sidebar: `N Files · Undo All · Keep All · Review` and the changed files with `+added −removed` counts. Click a
   file to open it; hover it for Undo File / Keep File. It is a separate section of that sidebar (drag its divider
@@ -51,24 +59,37 @@ settings, other diff editors (for example git diffs) also render inline while a 
 
 ## Install
 
-1. Build the package (or use a `claude-review-0.1.0.vsix` you were given):
+1. Build the package (or use a `claude-review-<version>.vsix` you were given):
 
    ```sh
    npm install
    npm run package
    ```
 
-   This produces `claude-review-0.1.0.vsix` in the project folder.
+   This produces `claude-review-<version>.vsix` in the project folder (`<version>` is the one in `package.json`).
 
 2. Install the `.vsix`:
 
-   - **VS Code:** `code --install-extension claude-review-0.1.0.vsix`, or open the Extensions view, click
+   - **VS Code:** `code --install-extension claude-review-<version>.vsix`, or open the Extensions view, click
      `...` and choose **Install from VSIX...**.
    - **Cursor:** open the Extensions view, click `...` and choose **Install from VSIX...**.
 
 3. Reload the window if prompted.
 
 Requires `node` on PATH: the hooks run as `node …/dist/hook.js`.
+
+### Updates
+
+The latest release is always at <https://claude-review.pages.dev/claude-review-latest.vsix>.
+
+Once installed, Claude Review checks for a newer version 5 seconds after the window opens, every 30 minutes, and
+when you come back to the window after a while. When one is available it shows a notification: **Update Now**
+downloads it, checks it against the checksum the release site lists, and installs it; **What's New** shows the
+release notes; **Skip This Version** stops offering that version. Run **Claude Review: Check for Updates** to check at
+any time.
+
+Settings: `claudeReview.update.mode` (`notify`, the default; `auto` to install without asking; `off` to stop
+background checks) and `claudeReview.update.intervalMinutes`. Updates come only over https.
 
 ## Enable per workspace
 
@@ -97,7 +118,8 @@ to `.claude/settings.local.json`, which is normally git-ignored, not to the shar
 
 Other commands (in the Command Palette): Accept All, Reject All, Open Review Tab, Show Changes, and Unlock
 Stale Review. Rebind keys in
-**Keyboard Shortcuts** as usual.
+**Keyboard Shortcuts** as usual. Inside the Review tab, its editors included, the default keys above are used
+(the tab handles keys itself and reads only the extension's defaults): a rebinding applies elsewhere, not there.
 
 ## How it works
 
@@ -175,7 +197,7 @@ Unlock clears the running flag only; it does not change any file.
 1. Close any open review tabs, so the two `diffEditor` settings are restored (see Limitations).
 2. Run **Claude Review: Disable for this Workspace** in each workspace where you enabled it. This removes the
    hook entries from `.claude/settings.local.json`. Do this first, while the extension is still installed.
-3. Uninstall the extension from the Extensions view (or `code --uninstall-extension local.claude-review`).
+3. Uninstall the extension from the Extensions view (or `code --uninstall-extension MarqoChocolate.claude-review`).
 4. Optionally delete `~/.claude-review/`.
 
 ## Development

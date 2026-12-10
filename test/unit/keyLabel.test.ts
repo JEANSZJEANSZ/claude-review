@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { keyLabel, keyFor } from '../../src/ui/keyLabel';
+import { bindingFor, keyLabel, keyFor } from '../../src/ui/keyLabel';
 
 describe('keyLabel', () => {
   test('Windows/Linux text', () => {
@@ -19,5 +19,15 @@ describe('keyLabel', () => {
     expect(keyFor(kb, 'b', false)).toBe('Ctrl+Alt+N');
     expect(keyFor(kb, 'b', true)).toBe('⌘⌥N');
     expect(keyFor(kb, 'zzz', false)).toBe('');
+  });
+  test('bindingFor gives the raw binding, mac override on mac', () => {
+    const kb = [
+      { command: 'a', key: 'ctrl+alt+y' },
+      { command: 'b', key: 'ctrl+alt+n', mac: 'cmd+alt+n' },
+    ];
+    expect(bindingFor(kb, 'a', true)).toBe('ctrl+alt+y');
+    expect(bindingFor(kb, 'b', false)).toBe('ctrl+alt+n');
+    expect(bindingFor(kb, 'b', true)).toBe('cmd+alt+n');
+    expect(bindingFor(kb, 'zzz', false)).toBe('');
   });
 });

@@ -8,7 +8,7 @@ import { storageDirFor } from '../../src/shared/paths';
 import { retryTransient } from '../../src/shared/retry';
 
 async function testApi(): Promise<any> {
-  const ext = vscode.extensions.getExtension('local.claude-review')!;
+  const ext = vscode.extensions.getExtension('MarqoChocolate.claude-review')!;
   return (await ext.activate())._test;
 }
 
@@ -58,7 +58,8 @@ suite('multi-root', () => {
       // Live overview panel shows a header per folder.
       await vscode.commands.executeCommand('claudeReview.openOverview');
       await waitFor(() => api.overview.html() !== undefined);
-      await waitFor(() => folders.every((f) => api.overview.html()?.includes(`<div class="folder">${f.name}</div>`)));
+      const names = JSON.stringify(folders.map((f) => f.name).sort());
+      await waitFor(() => JSON.stringify([...(api.overview.probe()?.folders ?? [])].sort()) === names, 15000);
     } finally {
       await vscode.commands.executeCommand('workbench.action.closeAllEditors');
       for (const f of folders) {

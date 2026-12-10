@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- Review tab: every file is now an editor you can type in. Your typing joins the pending diff (green, with its
+  own Undo / Keep), and Undo File / Undo All revert it too.
+- Review tab: typing is written to the file after a short pause, without save hooks. `Ctrl+S` in the tab formats
+  the file (when `editor.formatOnSave` is on) and saves it.
+- Review tab: syntax colors work on files of any size; the 150,000-character limit is gone.
+- Updates: Claude Review now checks for new versions and offers to install them (**Claude Review: Check for
+  Updates**, setting `claudeReview.update.mode`).
+- The extension ID is now `MarqoChocolate.claude-review`. Uninstall the old `local.claude-review` once.
+
 ## 0.1.4
 
 - Review tab: after Keep or Undo, the next change below is highlighted, top to bottom. This also applies to

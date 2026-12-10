@@ -14,11 +14,12 @@ import { HunkView } from './ui/hunkView';
 import { OverviewPanel, watchStop } from './ui/overview';
 import { Lifecycle } from './ui/lifecycle';
 import { PositionStatus } from './ui/position';
-import { keyFor } from './ui/keyLabel';
+import { bindingFor, keyFor } from './ui/keyLabel';
 import { ReviewStatusBar } from './ui/statusBar';
 import { StoreSet } from './ui/stores';
 import { ReviewTreeProvider } from './ui/tree';
 import { vscodeIO } from './ui/vscodeIO';
+import { registerUpdater } from './update/updater';
 
 function folderEnabled(folder: vscode.WorkspaceFolder): boolean {
   try {
@@ -83,6 +84,12 @@ export function activate(ctx: vscode.ExtensionContext) {
   }
 
   try {
+    registerUpdater(ctx, out);
+  } catch (e) {
+    out.appendLine(`updater error: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+  }
+
+  try {
     const stores = new StoreSet(vscodeIO, out);
     const tree = new ReviewTreeProvider(stores);
     const decorations = new ReviewDecorationProvider(stores);
@@ -99,7 +106,15 @@ export function activate(ctx: vscode.ExtensionContext) {
       undo: keyFor(bindings, 'claudeReview.rejectHunk', mac),
       next: keyFor(bindings, 'claudeReview.nextHunk', mac),
       prev: keyFor(bindings, 'claudeReview.prevHunk', mac),
-    }, (line) => out.appendLine(line));
+    }, (line) => out.appendLine(line), {
+      bindings: {
+        keep: bindingFor(bindings, 'claudeReview.acceptHunk', mac),
+        undo: bindingFor(bindings, 'claudeReview.rejectHunk', mac),
+        next: bindingFor(bindings, 'claudeReview.nextHunk', mac),
+        prev: bindingFor(bindings, 'claudeReview.prevHunk', mac),
+      },
+      mac,
+    });
     const lifecycle = new Lifecycle(stores, statusBar);
     const chatBar = new ChatBarProvider(stores);
     ctx.subscriptions.push(

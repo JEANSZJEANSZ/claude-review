@@ -8,8 +8,14 @@ export function keyLabel(key: string, mac: boolean): string {
   return mac ? names.join('') : names.join('+');
 }
 
+/** The contributed default keybinding for `command` as written in package.json (`mac` variant on macOS); '' when none. */
+export function bindingFor(bindings: ReadonlyArray<{ command: string; key: string; mac?: string }>, command: string, mac: boolean): string {
+  const b = bindings.find((x) => x.command === command);
+  return b ? (mac && b.mac ? b.mac : b.key) : '';
+}
+
 /** Label of the contributed default keybinding for `command` ('' when there is none). */
 export function keyFor(bindings: ReadonlyArray<{ command: string; key: string; mac?: string }>, command: string, mac: boolean): string {
-  const b = bindings.find((x) => x.command === command);
-  return b ? keyLabel(mac && b.mac ? b.mac : b.key, mac) : '';
+  const raw = bindingFor(bindings, command, mac);
+  return raw ? keyLabel(raw, mac) : '';
 }

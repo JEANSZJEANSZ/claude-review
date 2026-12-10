@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { captureBaseline } from '../../src/hook/capture';
 import { writeState } from '../../src/hook/state';
 import { StaleHunkError } from '../../src/core/apply';
+import { encodeText } from '../../src/core/text';
 import { baselinePath, storageDirFor } from '../../src/shared/paths';
 import type { BaselineRecord } from '../../src/shared/types';
 import { nodeFileIO, type CurrentFileIO } from '../../src/store/io';
@@ -56,6 +57,43 @@ function file(rel: string) {
 }
 
 describe('ReviewStore', () => {
+  test('a file whose line endings alone changed (LF to CRLF) is not pending', async () => {
+    write(proj, 'eol.txt', 'one\ntwo\n');
+    await capture('eol.txt');
+    write(proj, 'eol.txt', 'one\r\ntwo\r\n');
+    await store.refresh();
+    expect(file('eol.txt')).toBeUndefined();
+  });
+
+  test('LF to CRLF plus one edit: one hunk; Keep resolves, Undo restores the line with CRLF', async () => {
+    write(proj, 'k.txt', 'a\nb\nc\n');
+    await capture('k.txt');
+    write(proj, 'k.txt', 'a\r\nB\r\nc\r\n');
+    await store.refresh();
+    expect(file('k.txt')!.hunks).toHaveLength(1);
+    await store.acceptHunk('k.txt', file('k.txt')!.hunks[0].id);
+    expect(file('k.txt')).toBeUndefined();
+    expect(read(proj, 'k.txt')).toBe('a\r\nB\r\nc\r\n');
+
+    write(proj, 'u.txt', 'a\nb\nc\n');
+    await capture('u.txt');
+    write(proj, 'u.txt', 'a\r\nB\r\nc\r\n');
+    await store.refresh();
+    await store.rejectHunk('u.txt', file('u.txt')!.hunks[0].id);
+    expect(read(proj, 'u.txt')).toBe('a\r\nb\r\nc\r\n');
+    expect(file('u.txt')).toBeUndefined();
+    expect(baselineExists('u.txt')).toBe(false);
+  });
+
+  test('Undo File restores the original line endings', async () => {
+    write(proj, 'f.txt', 'a\nb\n');
+    await capture('f.txt');
+    write(proj, 'f.txt', 'a\r\nB\r\n');
+    await store.refresh();
+    await store.rejectFile('f.txt');
+    expect(read(proj, 'f.txt')).toBe('a\nb\n');
+  });
+
   test('lists added, modified, deleted', async () => {
     write(proj, 'a.txt', 'one\ntwo\n');
     write(proj, 'gone.txt', 'bye\n');
@@ -461,5 +499,54 @@ describe('ReviewStore', () => {
     expect(calls.filter((c) => c.forWrite)).toHaveLength(1);
     expect(calls.filter((c) => !c.forWrite).length).toBeGreaterThan(0);
     expect(read(proj, 'a.txt')).toBe('one\ntwo\n');
+  });
+
+  test('writeText writes the text and the change shows as a hunk', async () => {
+    write(proj, 'a.txt', 'a\nb\n');
+    await capture('a.txt');
+    write(proj, 'a.txt', 'a\nB\n');
+    await store.refresh();
+    await store.writeText('a.txt', 'a\nB\nc\n');
+    expect(read(proj, 'a.txt')).toBe('a\nB\nc\n');
+    expect(file('a.txt')!.hunks).toHaveLength(1);
+    expect(file('a.txt')!.hunks[0].curLines).toEqual(['B\n', 'c\n']);
+  });
+
+  test('writeText keeps CRLF', async () => {
+    write(proj, 'k.txt', 'a\r\nb\r\n');
+    await capture('k.txt');
+    write(proj, 'k.txt', 'a\r\nB\r\n');
+    await store.refresh();
+    await store.writeText('k.txt', 'a\r\nB\r\nx\r\n');
+    expect(read(proj, 'k.txt')).toBe('a\r\nB\r\nx\r\n');
+  });
+
+  test('writeText keeps UTF-16 LE with BOM', async () => {
+    write(proj, 'u.txt', encodeText('a\nb\n', 'utf16le'));
+    await capture('u.txt');
+    write(proj, 'u.txt', encodeText('a\nB\n', 'utf16le'));
+    await store.refresh();
+    await store.writeText('u.txt', 'a\nC\n');
+    expect(readBuf(proj, 'u.txt').equals(encodeText('a\nC\n', 'utf16le'))).toBe(true);
+  });
+
+  test('writeText works while Claude is running', async () => {
+    write(proj, 'a.txt', 'a\n');
+    await capture('a.txt');
+    write(proj, 'a.txt', 'b\n');
+    await writeState(storageDir, true);
+    await store.refresh();
+    await expect(store.writeText('a.txt', 'typed\n')).resolves.toBeUndefined();
+    expect(read(proj, 'a.txt')).toBe('typed\n');
+  });
+
+  test('writeText refuses a binary file', async () => {
+    const bin = Buffer.from([0, 1, 2, 3, 255, 0, 10]);
+    write(proj, 'img.bin', bin);
+    await capture('img.bin');
+    write(proj, 'img.bin', Buffer.from([0, 9, 9]));
+    await store.refresh();
+    await expect(store.writeText('img.bin', 'text\n')).rejects.toThrow('not a text file');
+    expect(readBuf(proj, 'img.bin').equals(Buffer.from([0, 9, 9]))).toBe(true);
   });
 });
