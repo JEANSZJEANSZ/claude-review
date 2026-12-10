@@ -57,7 +57,7 @@ const storeFile = async (rel: string): Promise<any> => {
 
 let api0: any;
 /** What the page last reported for `rel` (editor mounted, read-only, pills and the lines they follow). */
-const probed = (rel: string): { relPath: string; editor: boolean; readOnly: boolean; pills: string[]; pillLines: number[] } | undefined =>
+const probed = (rel: string): { relPath: string; editor: boolean; readOnly: boolean; pills: string[]; pillLines: number[]; pillHits: (boolean | null)[]; pillRows: number } | undefined =>
   api0?.overview.probe()?.files?.find((f: any) => f.relPath === rel);
 
 /** A Claude turn: baselines for `rels` are captured, then `edit` changes the files. */
@@ -274,6 +274,38 @@ suite('review overview tab', () => {
     }
   });
 
+  test('the mouse reaches the pill buttons (nothing of the editor covers them)', async () => {
+    await simulateClaude({ modify: 'a.txt' });
+    await waitFor(() => overviewTabs().length === 1);
+    await waitFor(() => probed('a.txt')?.editor === true && probed('a.txt')!.pillHits.some((h) => h !== null), 15000);
+    assert.deepStrictEqual(probed('a.txt')!.pillHits.filter((h) => h !== null), probed('a.txt')!.pillHits.filter((h) => h !== null).map(() => true));
+  });
+
+  test('keeping a change removes its pill row (no leftover rows to click)', async () => {
+    const rel = '0two.txt';
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i + 1}\n`);
+    fs.writeFileSync(path.join(wsDir(), rel), lines.join(''));
+    try {
+      await claudeTurn([rel], (ws) => {
+        const cur = [...lines];
+        cur[2] = 'line 3 edited\n';
+        cur[25] = 'line 26 edited\n';
+        fs.writeFileSync(path.join(ws, rel), cur.join(''));
+      });
+      await waitFor(() => overviewTabs().length === 1);
+      await waitFor(() => probed(rel)?.editor === true && probed(rel)!.pills.length === 2 && probed(rel)!.readOnly === false, 15000);
+      assert.strictEqual(probed(rel)!.pillRows, 2);
+      api0.overview.post({ type: 'drive', folderKey: folderKey(), relPath: rel, action: 'key', command: 'keep' });
+      await waitFor(async () => (await storeFile(rel))?.hunks.length === 1);
+      await waitFor(() => probed(rel)?.pills.length === 1);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.strictEqual(probed(rel)!.pillRows, 1, 'the kept change left no pill row behind');
+      assert.deepStrictEqual(probed(rel)!.pills, (await storeFile(rel))!.hunks.map((h: any) => h.id));
+    } finally {
+      await removeFiles([rel]);
+    }
+  });
+
   test('added file is one green change with one pill', async () => {
     await simulateClaude({ create: 'new.txt' });
     await waitFor(() => overviewTabs().length === 1);
@@ -292,6 +324,29 @@ suite('review overview tab', () => {
       assert.deepStrictEqual(probed(rel)!.pills, []);
     } finally {
       await removeFiles([rel]);
+    }
+  });
+
+  test('Keep File on a binary file goes to the next stop below it, even another binary file', async () => {
+    const rels = ['b1.bin', 'b2.bin', 'c.txt'];
+    const stopOf = () => JSON.parse(api0.overview.probe()?.stop || '[]') as string[];
+    try {
+      await claudeTurn(rels, (ws) => {
+        fs.writeFileSync(path.join(ws, 'b1.bin'), Buffer.from([0, 1, 2, 0, 255, 0]));
+        fs.writeFileSync(path.join(ws, 'b2.bin'), Buffer.from([0, 9, 8, 0, 255, 0]));
+        fs.writeFileSync(path.join(ws, 'c.txt'), 'new\n');
+      });
+      await waitFor(() => overviewTabs().length === 1);
+      await waitFor(() => probed('b1.bin') !== undefined && probed('b2.bin') !== undefined && probed('c.txt') !== undefined, 15000);
+      api0.overview.post({ type: 'drive', folderKey: folderKey(), relPath: 'b1.bin', action: 'click', button: 'accept' });
+      await waitFor(() => probed('b1.bin') === undefined && stopOf()[1] !== undefined);
+      assert.deepStrictEqual(stopOf().slice(1), ['b2.bin', ''], 'the next binary file below is the next stop');
+      api0.overview.post({ type: 'drive', folderKey: folderKey(), relPath: 'b2.bin', action: 'click', button: 'accept' });
+      await waitFor(() => probed('b2.bin') === undefined && stopOf()[1] !== 'b2.bin');
+      assert.strictEqual(stopOf()[1], 'c.txt', 'then the change in the next text file');
+      assert.strictEqual(JSON.parse(api0.overview.probe().current)[1], 'c.txt');
+    } finally {
+      await removeFiles(rels);
     }
   });
 

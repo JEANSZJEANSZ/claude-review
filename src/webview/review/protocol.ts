@@ -117,6 +117,10 @@ export interface ProbeFile {
   pills: string[];
   /** 1-based line each pill row follows, measured where Monaco placed it (0: above line 1, -1: not drawn). */
   pillLines: number[];
+  /** Pill rows in the page's DOM for this file (one per pill; more means leftovers). */
+  pillRows: number;
+  /** Per pill: whether a mouse at its Keep button would hit that button (null: off screen). */
+  pillHits: (boolean | null)[];
 }
 
 /** What the page actually draws (diagnostics and tests). */
@@ -127,6 +131,8 @@ export interface ProbeMessage {
   folders: string[];
   /** Key of the current change (nav.ts changeKey); '' when there is none. */
   current: string;
+  /** Key of the stop the last Keep / Undo moved to (a file without changes has hunkId ''); '' before any. */
+  stop: string;
   /** Computed editor background color. */
   background: string;
   /** The codicon icon font is loaded. */

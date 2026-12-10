@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+- Review tab: the Undo / Keep buttons under each change can be clicked again (the editor covered them).
+- Review tab: Keep File / Undo File moves to the next item below, binary files included, instead of jumping
+  to the top of the page.
+- Review tab: moving to a change in a long file now lands on its buttons instead of the middle of the code.
+
+## 0.2.1
+
+- Test release for the update checker; no other changes.
+
 ## 0.2.0
 
 - Review tab: every file is now an editor you can type in. Your typing joins the pending diff (green, with its

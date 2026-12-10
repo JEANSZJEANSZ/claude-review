@@ -105,7 +105,29 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
   const subs: monaco.IDisposable[] = [];
   /** Set while text from the extension is put in, so it does not count as typing. */
   let applying = false;
-  let zones: { id: string; hunk: PageHunk; node: HTMLElement }[] = [];
+  /**
+   * One per hunk. `spacer` is the view zone Monaco places between lines (it only makes room: Monaco draws its line
+   * layer over view zones, so nothing inside one can be clicked). `node` is the pill row, an overlay widget kept
+   * on top of its spacer, where clicks and hover work.
+   */
+  let zones: { id: string; hunk: PageHunk; node: HTMLElement; spacer: HTMLElement; widget: monaco.editor.IOverlayWidget }[] = [];
+  /** Put each pill row over its spacer; hide it when its spacer is not drawn (inside a hidden region). */
+  const placePills = (): void => {
+    const dom = ed.getDomNode();
+    if (!dom) return;
+    const box = dom.getBoundingClientRect();
+    for (const z of zones) {
+      const r = z.spacer.getBoundingClientRect();
+      const shown = z.spacer.isConnected && z.spacer.style.display !== 'none' && r.height > 0;
+      z.node.style.display = shown ? '' : 'none';
+      if (!shown) continue;
+      z.node.style.top = `${r.top - box.top}px`;
+      z.node.style.left = `${r.left - box.left}px`;
+      z.node.style.width = `${r.width}px`;
+      z.node.style.height = `${r.height}px`;
+    }
+  };
+  subs.push(ed.onDidScrollChange(placePills), ed.onDidLayoutChange(placePills), ed.onDidContentSizeChange(placePills), diff.onDidUpdateDiff(placePills));
   const current = ed.createDecorationsCollection();
 
   const afterLine = (h: PageHunk) => h.curStart + h.curCount;
@@ -138,18 +160,36 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
     },
     setPills(hunks, render) {
       const height = ed.getOption(monaco.editor.EditorOption.lineHeight) + 10;
+      for (const z of zones) ed.removeOverlayWidget(z.widget);
       ed.changeViewZones((acc) => {
         for (const z of zones) acc.removeZone(z.id);
-        zones = hunks.map((hunk) => {
-          // Monaco positions the zone node itself; the rendered row goes inside it.
+        zones = hunks.map((hunk, i) => {
+          const spacer = document.createElement('div');
           const node = document.createElement('div');
           node.className = 'cr-zone';
           node.dataset.hunk = hunk.id;
+          node.style.position = 'absolute';
+          node.style.display = 'none';
           node.appendChild(render(hunk));
-          const id = acc.addZone({ afterLineNumber: afterLine(hunk), heightInPx: height, domNode: node, ordinal: PILL_ORDINAL });
-          return { id, hunk, node };
+          const widget: monaco.editor.IOverlayWidget = {
+            getId: () => `claudeReview.pills.${actionSeq}.${i}`,
+            getDomNode: () => node,
+            // Placed by placePills, not by Monaco.
+            getPosition: () => null,
+          };
+          const id = acc.addZone({
+            afterLineNumber: afterLine(hunk),
+            heightInPx: height,
+            domNode: spacer,
+            ordinal: PILL_ORDINAL,
+            onDomNodeTop: () => queueMicrotask(placePills),
+          });
+          return { id, hunk, node, spacer, widget };
         });
       });
+      actionSeq++;
+      for (const z of zones) ed.addOverlayWidget(z.widget);
+      requestAnimationFrame(placePills);
     },
     markCurrent(hunkId) {
       const z = zones.find((x) => x.hunk.id === hunkId);
@@ -163,7 +203,7 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
     pillTop(hunkId) {
       const z = zones.find((x) => x.hunk.id === hunkId);
       if (!z) return undefined;
-      const r = z.node.getBoundingClientRect();
+      const r = z.spacer.getBoundingClientRect();
       if (r.height > 0) return r.top - el.getBoundingClientRect().top;
       const line = afterLine(z.hunk);
       return line > 0 ? ed.getTopForLineNumber(line + 1, false) : 0;
@@ -175,8 +215,8 @@ export function createFileEditor(el: HTMLElement, file: PageFile, readOnly: bool
       const count = modified.getLineCount();
       const origin = dom.getBoundingClientRect().top - ed.getScrollTop();
       return zones.map((z) => {
-        const r = z.node.getBoundingClientRect();
-        if (!z.node.isConnected || r.height === 0) return { id: z.hunk.id, line: -1 };
+        const r = z.spacer.getBoundingClientRect();
+        if (!z.spacer.isConnected || r.height === 0) return { id: z.hunk.id, line: -1 };
         const top = r.top - origin;
         // The last line whose bottom is at or above the row's top (line tops grow with the line number).
         let lo = 0;

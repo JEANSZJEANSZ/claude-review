@@ -38,6 +38,13 @@ interface Section {
 const sections = new Map<string, Section>();
 /** Every change on the page, in page order. */
 let order: ChangeRef[] = [];
+/**
+ * Every stop on the page, top to bottom: each change, and each file that has none (binary, deleted), as an entry
+ * with hunkId ''. Keep / Undo moves to the next stop below.
+ */
+let stops: ChangeRef[] = [];
+/** Key of the stop the last Keep / Undo moved to (reported in the probe). */
+let lastStop = '';
 let running = false;
 let keys: OverviewKeys = { keep: '', undo: '', next: '', prev: '' };
 /** The review shortcuts as package.json keybindings, bound in every editor (Monaco takes keys while focused). */
@@ -283,20 +290,62 @@ function markCurrent(): void {
   for (const [k, sec] of sections) sec.editor?.markCurrent(cur && fileKey(cur) === k ? cur.hunkId : undefined);
 }
 
+/** Bumped by every reveal and by the person scrolling, so an older reveal stops aiming. */
+let revealSeq = 0;
+for (const ev of ['wheel', 'touchmove', 'mousedown'] as const) window.addEventListener(ev, () => revealSeq++, { passive: true });
+
+/**
+ * Scroll so the page y that `where` measures sits in the middle of the window. Editors settle their heights after
+ * their diff is computed, and editors above the target mount as the page scrolls, so it aims again every 100 ms
+ * until the target holds still (or about 3 s pass, or the person scrolls).
+ */
+function scrollToMiddle(where: () => number | undefined): void {
+  const seq = ++revealSeq;
+  let last = Number.NaN;
+  let still = 0;
+  const aim = (tries: number): void => {
+    if (seq !== revealSeq) return;
+    const y = where();
+    if (y === undefined) return;
+    const target = Math.max(0, y - window.innerHeight / 2);
+    still = Math.abs(target - last) < 2 ? still + 1 : 0;
+    last = target;
+    window.scrollTo({ top: target, behavior: tries === 0 ? 'smooth' : 'auto' });
+    mountNear();
+    if (still < 3 && tries < 30) setTimeout(() => aim(tries + 1), 100);
+  };
+  aim(0);
+}
+
 /** Scroll a change's pill row to the middle of the window (mounting its editor first). */
-function reveal(c: ChangeRef, tries = 0): void {
-  const sec = sections.get(fileKey(c));
-  if (!sec) return;
-  mount(sec);
-  const top = sec.editor?.pillTop(c.hunkId);
-  if (top === undefined) {
-    sec.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+function reveal(c: ChangeRef): void {
+  scrollToMiddle(() => {
+    const sec = sections.get(fileKey(c));
+    if (!sec) return undefined;
+    mount(sec);
+    const top = sec.editor?.pillTop(c.hunkId);
+    return top === undefined
+      ? sec.el.getBoundingClientRect().top + window.scrollY + sec.el.offsetHeight / 2
+      : sec.body.getBoundingClientRect().top + window.scrollY + top;
+  });
+}
+
+/** Go to a stop: a change becomes current and is revealed; a file without changes is scrolled to its header. */
+function goToStop(stop: ChangeRef | undefined): void {
+  lastStop = stop ? changeKey(stop) : '';
+  if (!stop || stop.hunkId) {
+    const i = stop ? order.findIndex((c) => changeKey(c) === changeKey(stop)) : 0;
+    setCurrent(Math.max(0, i), true);
     return;
   }
-  const y = sec.body.getBoundingClientRect().top + window.scrollY + top;
-  // A just-created editor settles its height once its diff is computed: aim again shortly.
-  if (tries < 3) setTimeout(() => reveal(c, tries + 1), 150);
-  window.scrollTo({ top: Math.max(0, y - window.innerHeight / 2), behavior: tries === 0 ? 'smooth' : 'auto' });
+  // The current change becomes the first one below this file (the bar's arrows continue from here).
+  const at = stops.findIndex((c) => changeKey(c) === changeKey(stop));
+  const below = stops.slice(at + 1).find((c) => c.hunkId);
+  setCurrent(below ? order.findIndex((c) => changeKey(c) === changeKey(below)) : 0, false);
+  scrollToMiddle(() => {
+    const sec = sections.get(fileKey(stop));
+    return sec ? sec.el.getBoundingClientRect().top + window.scrollY + Math.min(sec.el.offsetHeight, window.innerHeight) / 2 : undefined;
+  });
 }
 
 function setCurrent(i: number, scroll: boolean): void {
@@ -330,7 +379,7 @@ function send(el: HTMLElement): void {
   flushTyping();
   const d = el.dataset;
   if (d.action !== 'open') {
-    after = d.folder !== undefined && d.path !== undefined ? keysAfter(order, { folderKey: d.folder, relPath: d.path, hunkId: d.hunk }) : [];
+    after = d.folder !== undefined && d.path !== undefined ? keysAfter(stops, { folderKey: d.folder, relPath: d.path, hunkId: d.hunk }) : [];
   }
   vscode.postMessage({ type: d.action, folderKey: d.folder, relPath: d.path, hunkId: d.hunk });
 }
@@ -403,7 +452,11 @@ function apply(m: { files: PageFile[]; top: string; bar: string; running: boolea
   order = m.files.flatMap((f) => (sections.get(fileKey(f))?.file ?? f).hunks.map((h) => ({ folderKey: f.folderKey, relPath: f.relPath, hunkId: h.id })));
   // After an action from this page, go to the next pending change below it and scroll there. On Claude's or
   // other updates, keep the same change current and never scroll.
-  if (after) setCurrent(nextIndex(order, after), true);
+  stops = m.files.flatMap((f) => {
+    const hunks = (sections.get(fileKey(f))?.file ?? f).hunks;
+    return hunks.length ? hunks.map((h) => ({ folderKey: f.folderKey, relPath: f.relPath, hunkId: h.id })) : [{ folderKey: f.folderKey, relPath: f.relPath, hunkId: '' }];
+  });
+  if (after) goToStop(stops[nextIndex(stops, after)]);
   else setCurrent(currentIndex(), false);
   after = null;
   mountNear();
@@ -456,11 +509,19 @@ function sendProbe(): void {
       readOnly: s.editor ? s.editor.isReadOnly() : s.readOnly,
       pills: pills.map((p) => p.id),
       pillLines: pills.map((p) => p.line),
+      pillRows: s.el.querySelectorAll('.cr-zone').length,
+      pillHits: pills.map((p) => {
+        // What a mouse at the Keep button's middle would hit (null when the button is off screen).
+        const btn = s.el.querySelector<HTMLElement>(`.cr-zone[data-hunk="${CSS.escape(p.id)}"] [data-action="keepHunk"]`);
+        const r = btn?.getBoundingClientRect();
+        if (!btn || !r || r.height === 0 || r.bottom < 0 || r.top > window.innerHeight) return null;
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') === btn;
+      }),
     };
   });
   const codicon = document.fonts.check('16px codicon') && [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'codicon' && f.status === 'loaded');
   const folders = [...filesEl().querySelectorAll<HTMLElement>('.folder')].map((f) => f.textContent ?? '');
-  const msg: ProbeMessage = { type: 'probe', files, folders, current: order.length ? state.key : '', ...editorLooks(filesEl()), codicon };
+  const msg: ProbeMessage = { type: 'probe', files, folders, current: order.length ? state.key : '', stop: lastStop, ...editorLooks(filesEl()), codicon };
   const json = JSON.stringify(msg);
   if (json !== lastProbe) {
     lastProbe = json;

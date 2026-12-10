@@ -148,7 +148,7 @@ export class OverviewPanel implements vscode.Disposable {
     if (m.type === 'probe') {
       const p = m as Partial<ProbeMessage>;
       if (!Array.isArray(p.files)) return;
-      const probe = { files: p.files, folders: Array.isArray(p.folders) ? p.folders.map(String) : [], current: String(p.current ?? ''), background: String(p.background ?? ''), codicon: p.codicon === true, colored: p.colored === true };
+      const probe = { files: p.files, folders: Array.isArray(p.folders) ? p.folders.map(String) : [], current: String(p.current ?? ''), stop: String(p.stop ?? ''), background: String(p.background ?? ''), codicon: p.codicon === true, colored: p.colored === true };
       const looks = (x: typeof probe | undefined) => x && `${x.background}/${x.codicon}/${x.colored}`;
       if (looks(probe) !== looks(this.lastProbe)) {
         this.log(`review tab: ${probe.files.filter((f) => f.editor).length} editors, background ${probe.background || '(none)'}, icons ${probe.codicon ? 'loaded' : 'missing'}, ${probe.colored ? 'colored' : 'not colored'}`);
